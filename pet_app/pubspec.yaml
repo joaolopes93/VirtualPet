@@ -1,5 +1,5 @@
 name: pet_app
-description: Animal virtual que cresce com a atividade física.
+description: A virtual partner that grows with your physical activity.
 publish_to: none
 version: 1.0.0+1
 
@@ -9,9 +9,12 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  flutter_svg: ">=2.0.0 <3.0.0"
+  geolocator: ">=13.0.0 <15.0.0"
   path: ^1.9.0
   sqflite: ^2.3.0
   sqflite_common_ffi_web: ">=0.4.5 <2.0.0"
+  wakelock_plus: ">=1.2.0 <2.0.0"
 
 dev_dependencies:
   flutter_test:
@@ -20,3 +23,6 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/monsters/
+    - assets/items/

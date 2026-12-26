@@ -1,4 +1,4 @@
-# Virtual Pet (Flutter)
+# DigiPet (Flutter)
 
 App de animal virtual com base de dados SQLite no próprio telemóvel.
 
@@ -33,5 +33,10 @@ Uma app iOS nativa só se compila num Mac com Xcode.
 Tabelas: `pet`, `activities` (histórico), `challenges`, `items`, `badges`,
 `messages`, `friends`. Fica só no telemóvel.
 
+## Movimento e exercício
+- **GPS:** só com a app aberta e o ecrã ligado.
+- **Flexões e agachamentos:** câmara com MediaPipe Pose, só na versão web. O vídeo não sai do telemóvel.
+  Na primeira utilização precisa de internet para descarregar o modelo.
+
 ## Ainda simulado
-Atividade registada à mão, participantes fictícios, dias avançados com um botão.
+Participantes fictícios e dias avançados com um botão. O registo manual serve para demonstrações.

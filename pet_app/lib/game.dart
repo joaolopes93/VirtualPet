@@ -4,53 +4,57 @@ library;
 import 'dart:math';
 
 class Activity {
-  const Activity(this.name, this.unit, this.xpPerUnit, this.kmPerUnit, this.dailyMax, this.step, this.initial);
-  final String name, unit;
+  const Activity(this.name, this.unit, this.xpPerUnit, this.kmPerUnit, this.dailyMax, this.step,
+      this.initial, this.evolvesAs);
+  final String name, unit, evolvesAs;
   final double xpPerUnit, kmPerUnit, dailyMax, step, initial;
 }
 
 const activities = <String, Activity>{
-  'walk': Activity('Caminhar', 'km', 10, 1, 30, 0.5, 2),
-  'run': Activity('Correr', 'km', 15, 1, 42, 0.5, 3),
-  'bike': Activity('Bicicleta', 'km', 4, 1 / 3, 150, 1, 5),
-  'sport': Activity('Desporto', 'min', 1.2, 1 / 15, 240, 5, 30),
+  'walk': Activity('Walk', 'km', 10, 1, 30, 0.5, 2, 'walk'),
+  'run': Activity('Run', 'km', 15, 1, 42, 0.5, 3, 'run'),
+  'bike': Activity('Bike', 'km', 4, 1 / 3, 150, 1, 5, 'bike'),
+  'sport': Activity('Sport', 'min', 1.2, 1 / 15, 240, 5, 30, 'sport'),
+  'pushup': Activity('Push-ups', 'reps', 1, 1 / 50, 200, 5, 10, 'sport'),
+  'squat': Activity('Squats', 'reps', 0.8, 1 / 60, 300, 5, 15, 'sport'),
 };
 
 const lines = <String, List<String>>{
-  'walk': ['Explorador', 'Grande Explorador'],
-  'run': ['Relâmpago', 'Super Relâmpago'],
-  'bike': ['Ciclone', 'Furacão'],
-  'sport': ['Campeão', 'Lenda'],
+  'walk': ['Sproutail', 'Elderbough'],
+  'run': ['Blazefox', 'Solarfox'],
+  'bike': ['Gustwing', 'Stormwing'],
+  'sport': ['Brawlhorn', 'Titanhorn'],
 };
 
 class ShopItem {
   const ShopItem(this.name, this.slot, this.price, [this.howTo]);
   final String name, slot;
-  final int? price; // null = só se desbloqueia a jogar
+  final int? price; // null = only unlocked by playing
   final String? howTo;
 }
 
 const shop = <String, ShopItem>{
-  'cap': ShopItem('Boné', 'head', 40),
-  'party': ShopItem('Chapéu de festa', 'head', 60),
-  'crown': ShopItem('Coroa', 'head', null, 'Chegar ao nível 8'),
-  'eindhoven': ShopItem('Boné Eindhoven', 'head', null, 'Desafio Eindhoven'),
-  'glasses': ShopItem('Óculos de sol', 'face', 50),
-  'scarf': ShopItem('Cachecol', 'neck', 45),
-  'shoes': ShopItem('Sapatilhas', 'feet', 70),
-  'park': ShopItem('Fundo: Parque', 'background', 0),
-  'beach': ShopItem('Fundo: Praia', 'background', 120),
-  'night': ShopItem('Fundo: Noite', 'background', 150),
+  'cap': ShopItem('Cap', 'head', 40),
+  'party': ShopItem('Party hat', 'head', 60),
+  'crown': ShopItem('Crown', 'head', null, 'Reach level 8'),
+  'eindhoven': ShopItem('Eindhoven cap', 'head', null, 'Eindhoven quest'),
+  'glasses': ShopItem('Shades', 'face', 50),
+  'scarf': ShopItem('Scarf', 'neck', 45),
+  'shoes': ShopItem('Sneakers', 'feet', 70),
+  'park': ShopItem('Zone: Data Park', 'background', 0),
+  'beach': ShopItem('Zone: Net Beach', 'background', 120),
+  'night': ShopItem('Zone: Night Grid', 'background', 150),
 };
 
 const badgeInfo = <String, List<String>>{
-  'first': ['Primeiro Desafio', 'Completa um desafio em que participaste'],
-  'km10': ['Caminhante 10 km', 'Soma 10 km a caminhar'],
-  'helper': ['Ajudante da Comunidade', 'Completa 3 desafios'],
-  'km100': ['100 km no Total', 'Soma 100 km a pé ou de bicicleta'],
-  'eindhoven': ['Eindhoven Explorer', 'Completa o desafio de Eindhoven'],
-  'week': ['Semana em Movimento', 'Sequência de 7 dias'],
-  'evolution': ['Nova Forma', 'Evolui o teu animal'],
+  'first': ['First Quest', 'Complete a quest you took part in'],
+  'km10': ['10 km Walker', 'Walk 10 km in total'],
+  'helper': ['Community Helper', 'Complete 3 quests'],
+  'km100': ['100 km Total', 'Cover 100 km on foot or by bike'],
+  'eindhoven': ['Eindhoven Explorer', 'Complete the Eindhoven quest'],
+  'week': ['Week on the Move', 'Reach a 7-day streak'],
+  'evolution': ['New Form', 'Evolve your partner'],
+  'reps': ['Iron Body', 'Do 100 push-ups or squats'],
 };
 
 class ChallengeInfo {
@@ -63,8 +67,8 @@ class ChallengeInfo {
 
 const challengeInfo = <String, ChallengeInfo>{
   'eindhoven': ChallengeInfo('Eindhoven Explorer', 'Eindhoven', 180, 137, 47, 7, 150, 100, 5, 11),
-  'club': ChallengeInfo('Clube de Corrida', 'Universidade', 90, 20, 12, 10, 100, 70, 5, 10),
-  'friends': ChallengeInfo('Passeio de Amigos', 'Privado', 30, 0, 4, 5, 60, 40, 2, 7),
+  'club': ChallengeInfo('Running Club', 'University', 90, 20, 12, 10, 100, 70, 5, 10),
+  'friends': ChallengeInfo('Friends Walk', 'Private', 30, 0, 4, 5, 60, 40, 2, 7),
 };
 
 class ChallengeState {
@@ -91,17 +95,19 @@ class Mission {
 }
 
 const missions = [
-  Mission('Caminha 2 km', ['walk'], 2),
-  Mission('Faz 20 min de desporto', ['sport'], 20),
-  Mission('Pedala 5 km', ['bike'], 5),
-  Mission('Corre ou caminha 3 km', ['walk', 'run'], 3),
+  Mission('Walk 2 km', ['walk'], 2),
+  Mission('Do 10 push-ups', ['pushup'], 10),
+  Mission('Ride 5 km', ['bike'], 5),
+  Mission('Do 15 squats', ['squat'], 15),
+  Mission('Run or walk 3 km', ['walk', 'run'], 3),
 ];
 
 const neighbours = ['João', 'Ana', 'Mark', 'Sofia', 'Daan', 'Lotte', 'Rui', 'Emma'];
 
 int xpToLevelUp(int level) => 50 + 30 * (level - 1);
 
-String formatAmount(double v) => v == v.roundToDouble() ? '${v.round()}' : v.toStringAsFixed(1);
+String formatAmount(double v) =>
+    v == v.roundToDouble() ? '${v.round()}' : v.toStringAsFixed(2).replaceAll(RegExp(r'0$'), '');
 
 int _limit(int v, [int low = 0]) => min(100, max(low, v));
 
@@ -140,9 +146,11 @@ class Game {
       .where((a) => a.type == type && a.day == day)
       .fold(0.0, (s, a) => s + a.amount);
 
-  int xpFrom(String type) => log.where((a) => a.type == type).fold(0, (s, a) => s + a.xp);
+  int xpFrom(String line) => log
+      .where((a) => activities[a.type]!.evolvesAs == line)
+      .fold(0, (s, a) => s + a.xp);
 
-  String get form => stage == 0 ? 'Cria' : lines[line]![stage - 1];
+  String get form => stage == 0 ? 'Byteling' : lines[line]![stage - 1];
 
   Mission get mission => missions[(day - 1) % missions.length];
 
@@ -163,7 +171,7 @@ class Game {
       xp -= xpToLevelUp(level);
       level++;
       coins += 20;
-      notify('Subiste para o nível $level! +20 moedas');
+      notify('Level up! Now level $level. +20 coins');
     }
     if (level >= 8) _giveItem('crown');
     _evolve();
@@ -172,19 +180,19 @@ class Game {
   void _evolve() {
     final next = level >= 10 ? 2 : (level >= 5 ? 1 : 0);
     if (next <= stage) return;
-    // a forma depende da atividade que mais XP deu
-    line ??= activities.keys.reduce((a, b) => xpFrom(b) > xpFrom(a) ? b : a);
+    // the form depends on the activity that gave the most XP
+    line ??= lines.keys.reduce((a, b) => xpFrom(b) > xpFrom(a) ? b : a);
     stage = next;
-    notify('$name evoluiu para $form!');
+    notify('$name evolved into $form!');
     _giveBadge('evolution');
   }
 
   void _giveItem(String key) {
-    if (items.add(key)) notify('Novo item: ${shop[key]!.name}');
+    if (items.add(key)) notify('New item: ${shop[key]!.name}');
   }
 
   void _giveBadge(String key) {
-    if (badges.add(key)) notify('Medalha: ${badgeInfo[key]![0]}');
+    if (badges.add(key)) notify('Badge: ${badgeInfo[key]![0]}');
   }
 
   // ---------------------------------------------------------- ações
@@ -193,7 +201,7 @@ class Game {
     final a = activities[type]!;
     amount = min(amount, a.dailyMax - doneToday(type));
     if (amount <= 0) {
-      notify('Limite diário de ${a.name.toLowerCase()} atingido. Descansa!');
+      notify('Daily limit for ${a.name.toLowerCase()} reached. Time to rest!');
       return 0;
     }
     final raw = a.xpPerUnit * amount;
@@ -214,7 +222,7 @@ class Game {
       streak++;
       final bonus = min(5 * (streak - 1), 25);
       if (bonus > 0) {
-        notify('Sequência de $streak dias: +$bonus XP');
+        notify('$streak-day streak: +$bonus XP');
         gainXp(bonus);
       }
       if (streak >= 7) _giveBadge('week');
@@ -226,19 +234,20 @@ class Game {
     _contribute(km);
     _checkMission();
     if (total('walk') >= 10) _giveBadge('km10');
+    if (total('pushup') + total('squat') >= 100) _giveBadge('reps');
     if (total('walk') + total('run') + total('bike') >= 100) _giveBadge('km100');
     return gained;
   }
 
   bool rest() {
     if (rested) {
-      notify('Já descansou hoje.');
+      notify('Already rested today.');
       return false;
     }
     rested = true;
     energy = _limit(energy + 35);
     health = _limit(health + 5);
-    notify('Descanso: recuperar também faz parte do treino.');
+    notify('Rest: recovery is part of training.');
     return true;
   }
 
@@ -246,7 +255,7 @@ class Game {
     if (!missionDone && missionProgress >= mission.goal) {
       missionDone = true;
       coins += 20;
-      notify('Missão do dia cumprida: +20 moedas, +20 XP');
+      notify('Daily mission done: +20 coins, +20 XP');
       gainXp(20);
     }
   }
@@ -255,7 +264,7 @@ class Game {
     final c = challenges[key]!;
     if (c.joined) return;
     c.joined = true;
-    notify('Entraste no desafio ${challengeInfo[key]!.name}.');
+    notify('You joined ${challengeInfo[key]!.name}.');
   }
 
   void _contribute(double km) {
@@ -274,10 +283,10 @@ class Game {
     if (c.done || c.progress < info.target - 1e-9) return;
     c.done = true;
     if (c.mine <= 0) {
-      if (c.joined) notify('A comunidade completou ${info.name}.');
+      if (c.joined) notify('The community completed ${info.name}.');
       return;
     }
-    notify('Desafio ${info.name} completo! +${info.xp} XP, +${info.coins} moedas');
+    notify('${info.name} complete! +${info.xp} XP, +${info.coins} coins');
     coins += info.coins;
     completed++;
     _giveBadge('first');
@@ -305,13 +314,13 @@ class Game {
         c.progress += km;
         if (c.joined) {
           final who = neighbours[_random.nextInt(neighbours.length)];
-          notify('${info.name}: $who e outros somaram ${formatAmount(km)} km');
+          notify('${info.name}: $who and others added ${formatAmount(km)} km');
         }
         _checkChallenge(e.key);
       }
       c.daysLeft--;
       if (c.done || c.daysLeft <= 0) {
-        if (!c.done && c.joined) notify('${info.name} terminou. Há uma nova ronda!');
+        if (!c.done && c.joined) notify('${info.name} ended. A new round begins!');
         c
           ..progress = 0
           ..mine = 0
@@ -339,11 +348,11 @@ class Game {
     if (!items.contains(key)) {
       final price = item.price;
       if (price == null) {
-        notify('Desbloqueia com: ${item.howTo}');
+        notify('Unlock it: ${item.howTo}');
         return false;
       }
       if (coins < price) {
-        notify('Faltam ${price - coins} moedas.');
+        notify('You need ${price - coins} more coins.');
         return false;
       }
       coins -= price;

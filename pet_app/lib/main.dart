@@ -6,6 +6,8 @@ import 'database.dart';
 import 'db_factory_io.dart' if (dart.library.js_interop) 'db_factory_web.dart';
 import 'game.dart';
 import 'pet_view.dart';
+import 'track_screen.dart';
+import 'trainer_stub.dart' if (dart.library.js_interop) 'trainer_web.dart';
 
 void main() => runApp(const PetApp());
 
@@ -14,9 +16,14 @@ class PetApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-        title: 'Virtual Pet',
+        title: 'DigiPet',
         debugShowCheckedModeBanner: false,
-        theme: ThemeData(colorSchemeSeed: const Color(0xFF5C6BC0)),
+        theme: ThemeData(
+          brightness: Brightness.dark,
+          colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF2BD4FF), brightness: Brightness.dark)
+              .copyWith(primary: const Color(0xFF2BD4FF), onPrimary: const Color(0xFF06122E)),
+          scaffoldBackgroundColor: const Color(0xFF0B1026),
+        ),
         home: const Home(),
       );
 }
@@ -34,8 +41,6 @@ class _HomeState extends State<Home> {
   String? _error;
   int _tab = 0;
   int _cheer = 0;
-  String _type = 'walk';
-  double _amount = 2;
   final _name = TextEditingController();
 
   Game get game => _game!;
@@ -66,7 +71,7 @@ class _HomeState extends State<Home> {
     }
   }
 
-  /// Faz uma ação, atualiza o ecrã e grava na base de dados.
+  /// Runs an action, updates the screen and saves to the database.
   Future<void> _act(void Function() action) async {
     final before = game.messages.isEmpty ? null : game.messages.first;
     setState(action);
@@ -79,8 +84,90 @@ class _HomeState extends State<Home> {
     try {
       await _db!.save(game);
     } catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text('Não foi possível gravar: $e')));
+      messenger.showSnackBar(SnackBar(content: Text('Could not save: $e')));
     }
+  }
+
+  Future<void> _gps() async {
+    final km = await Navigator.push<Map<String, double>>(
+        context, MaterialPageRoute(builder: (_) => const TrackScreen()));
+    if (km == null || !mounted) return;
+    final moved = km.entries.where((e) => e.value >= 0.05).toList();
+    if (moved.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Too little movement to count.')));
+      return;
+    }
+    await _act(() {
+      for (final e in moved) {
+        final rounded = (e.value * 100).round() / 100;
+        if (game.register(e.key, rounded) > 0) _cheer++;
+      }
+    });
+  }
+
+  Future<void> _train(String exercise) async {
+    if (!cameraSupported) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Camera training works in the web version for now.')));
+      return;
+    }
+    try {
+      final reps = await countReps(exercise);
+      if (reps <= 0 || !mounted) return;
+      await _act(() {
+        if (game.register(exercise, reps.toDouble()) > 0) _cheer++;
+      });
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Camera error: $e')));
+    }
+  }
+
+  Future<void> _manual() async {
+    var type = 'walk';
+    var amount = activities[type]!.initial;
+    final ok = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      builder: (context) => StatefulBuilder(builder: (context, update) {
+        final a = activities[type]!;
+        void change(int direction) =>
+            update(() => amount = min(a.dailyMax, max(a.step, amount + direction * a.step)));
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Wrap(spacing: 8, children: [
+                for (final e in activities.entries)
+                  ChoiceChip(
+                    label: Text(e.value.name),
+                    selected: type == e.key,
+                    onSelected: (_) => update(() {
+                      type = e.key;
+                      amount = e.value.initial;
+                    }),
+                  ),
+              ]),
+              const SizedBox(height: 12),
+              Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                IconButton.filledTonal(onPressed: () => change(-1), icon: const Icon(Icons.remove)),
+                SizedBox(
+                  width: 160,
+                  child: Text('${formatAmount(amount)} ${a.unit}',
+                      textAlign: TextAlign.center, style: Theme.of(context).textTheme.headlineMedium),
+                ),
+                IconButton.filledTonal(onPressed: () => change(1), icon: const Icon(Icons.add)),
+              ]),
+              const SizedBox(height: 12),
+              FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Log it')),
+            ]),
+          ),
+        );
+      }),
+    );
+    if (ok != true || !mounted) return;
+    await _act(() {
+      if (game.register(type, amount) > 0) _cheer++;
+    });
   }
 
   @override
@@ -88,7 +175,7 @@ class _HomeState extends State<Home> {
     if (_error != null) {
       return Scaffold(
         body: Center(
-          child: Padding(padding: const EdgeInsets.all(24), child: Text('Erro na base de dados:\n$_error')),
+          child: Padding(padding: const EdgeInsets.all(24), child: Text('Database error:\n$_error')),
         ),
       );
     }
@@ -98,13 +185,13 @@ class _HomeState extends State<Home> {
     final pages = [_petPage, _challengePage, _shopPage, _badgePage];
     return Scaffold(
       appBar: AppBar(
-        title: Text('${game.name}  ·  Nv ${game.level}'),
+        title: Text('${game.name}  ·  Lv ${game.level}'),
         actions: [
-          Center(child: Text('${game.coins} moedas', style: const TextStyle(fontWeight: FontWeight.bold))),
-          IconButton(tooltip: 'Recomeçar', icon: const Icon(Icons.restart_alt), onPressed: _confirmReset),
+          Center(child: Text('${game.coins} coins', style: const TextStyle(fontWeight: FontWeight.bold))),
+          IconButton(tooltip: 'Restart', icon: const Icon(Icons.restart_alt), onPressed: _confirmReset),
         ],
       ),
-      // largura limitada para não esticar em tablets ou no browser
+      // limited width so it does not stretch on tablets or desktop
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 520),
@@ -119,10 +206,10 @@ class _HomeState extends State<Home> {
         selectedIndex: _tab,
         onDestinationSelected: (i) => setState(() => _tab = i),
         destinations: const [
-          NavigationDestination(icon: Icon(Icons.pets), label: 'Animal'),
-          NavigationDestination(icon: Icon(Icons.groups), label: 'Desafios'),
-          NavigationDestination(icon: Icon(Icons.storefront), label: 'Loja'),
-          NavigationDestination(icon: Icon(Icons.emoji_events), label: 'Conquistas'),
+          NavigationDestination(icon: Icon(Icons.pets), label: 'Partner'),
+          NavigationDestination(icon: Icon(Icons.groups), label: 'Quests'),
+          NavigationDestination(icon: Icon(Icons.storefront), label: 'Shop'),
+          NavigationDestination(icon: Icon(Icons.emoji_events), label: 'Records'),
         ],
       ),
     );
@@ -134,7 +221,7 @@ class _HomeState extends State<Home> {
       if (name.isEmpty) return;
       _act(() {
         game.name = name;
-        game.notify('Olá! Eu sou $name. Vamos mexer-nos?');
+        game.notify('Hi! I am $name. Shall we get moving?');
       });
     }
 
@@ -150,10 +237,10 @@ class _HomeState extends State<Home> {
                 controller: _name,
                 maxLength: 14,
                 textAlign: TextAlign.center,
-                decoration: const InputDecoration(labelText: 'Nome do teu animal', border: OutlineInputBorder()),
+                decoration: const InputDecoration(labelText: 'Name your partner', border: OutlineInputBorder()),
                 onSubmitted: (_) => start(),
               ),
-              FilledButton(onPressed: start, child: const Text('Começar')),
+              FilledButton(onPressed: start, child: const Text('Start')),
             ]),
           ),
         ),
@@ -165,11 +252,11 @@ class _HomeState extends State<Home> {
     final yes = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Recomeçar do zero?'),
-        content: const Text('Apaga o animal e todo o progresso.'),
+        title: const Text('Start over?'),
+        content: const Text('This deletes your partner and all progress.'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancelar')),
-          TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Apagar')),
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Delete')),
         ],
       ),
     );
@@ -184,11 +271,15 @@ class _HomeState extends State<Home> {
     });
   }
 
-  Widget _card(List<Widget> children) => Card(
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
+  Widget _card(List<Widget> children) => Container(
+        margin: const EdgeInsets.symmetric(vertical: 6),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: const Color(0xFF141C40),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: const Color(0xFF2A4A8A), width: 1.5),
         ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
       );
 
   Widget _title(String text) => Padding(
@@ -212,86 +303,76 @@ class _HomeState extends State<Home> {
         ]),
       );
 
-  void _changeAmount(int direction) {
-    final a = activities[_type]!;
-    setState(() => _amount = min(a.dailyMax, max(a.step, _amount + direction * a.step)));
-  }
+  Widget _action(IconData icon, String label, Color color, VoidCallback onTap) => Expanded(
+        child: Padding(
+          padding: const EdgeInsets.all(4),
+          child: FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: color,
+              foregroundColor: const Color(0xFF06122E),
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            ),
+            onPressed: onTap,
+            child: Column(children: [
+              Icon(icon, size: 30),
+              const SizedBox(height: 4),
+              Text(label, style: const TextStyle(fontWeight: FontWeight.bold)),
+            ]),
+          ),
+        ),
+      );
 
   List<Widget> _petPage() {
-    final a = activities[_type]!;
     final need = xpToLevelUp(game.level);
     return [
       PetView(game: game, cheer: _cheer),
+      const SizedBox(height: 8),
       _card([
-        Text('${game.form}  ·  Dia ${game.day}  ·  Sequência ${game.streak}'),
+        Text('${game.form}  ·  Day ${game.day}  ·  Streak ${game.streak}',
+            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
         const SizedBox(height: 8),
         _bar(game.xp / need),
         Text('${game.xp} / $need XP'),
         const SizedBox(height: 8),
-        _stat('Energia', game.energy, const Color(0xFFF0B432)),
-        _stat('Felicidade', game.happiness, const Color(0xFFE2647D)),
-        _stat('Saúde', game.health, const Color(0xFF43A06E)),
+        _stat('Energy', game.energy, const Color(0xFFFFC93C)),
+        _stat('Mood', game.happiness, const Color(0xFFFF5D8F)),
+        _stat('Health', game.health, const Color(0xFF39F0B0)),
+      ]),
+      Row(children: [
+        _action(Icons.explore, 'GPS move', const Color(0xFF39F0B0), _gps),
+        _action(Icons.fitness_center, 'Push-ups', const Color(0xFF2BD4FF), () => _train('pushup')),
+        _action(Icons.accessibility_new, 'Squats', const Color(0xFFFFA62B), () => _train('squat')),
+      ]),
+      Row(children: [
+        Expanded(child: TextButton(onPressed: _manual, child: const Text('Log manually'))),
+        Expanded(child: TextButton(onPressed: () => _act(game.rest), child: const Text('Rest'))),
+        Expanded(child: TextButton(onPressed: () => _act(game.endDay), child: const Text('Next day'))),
       ]),
       _card([
-        _title('Registar atividade'),
-        Wrap(spacing: 8, children: [
-          for (final e in activities.entries)
-            ChoiceChip(
-              label: Text(e.value.name),
-              selected: _type == e.key,
-              onSelected: (_) => setState(() {
-                _type = e.key;
-                _amount = e.value.initial;
-              }),
-            ),
-        ]),
-        const SizedBox(height: 8),
-        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-          IconButton.filledTonal(onPressed: () => _changeAmount(-1), icon: const Icon(Icons.remove)),
-          SizedBox(
-            width: 140,
-            child: Text('${formatAmount(_amount)} ${a.unit}',
-                textAlign: TextAlign.center, style: Theme.of(context).textTheme.headlineMedium),
-          ),
-          IconButton.filledTonal(onPressed: () => _changeAmount(1), icon: const Icon(Icons.add)),
-        ]),
-        const SizedBox(height: 8),
-        FilledButton(
-          onPressed: () => _act(() {
-            if (game.register(_type, _amount) > 0) _cheer++;
-          }),
-          child: const Text('Registar'),
-        ),
-        Row(children: [
-          Expanded(child: OutlinedButton(onPressed: () => _act(game.rest), child: const Text('Descansar'))),
-          const SizedBox(width: 8),
-          Expanded(child: OutlinedButton(onPressed: () => _act(game.endDay), child: const Text('Terminar o dia'))),
-        ]),
-      ]),
-      _card([
-        _title('Missão do dia${game.missionDone ? ' (cumprida!)' : ''}'),
+        _title('Daily mission${game.missionDone ? ' (done!)' : ''}'),
         Text(game.mission.text),
         const SizedBox(height: 8),
         _bar(game.missionProgress / game.mission.goal),
       ]),
       if (game.messages.isNotEmpty)
-        _card([_title('Diário'), for (final m in game.messages.take(6)) Text(m)]),
+        _card([_title('Log'), for (final m in game.messages.take(6)) Text(m)]),
     ];
   }
 
   List<Widget> _challengePage() {
-    final ranking = [MapEntry('${game.name} (tu)', game.weekKm), ...game.friends.entries]
+    final ranking = [MapEntry('${game.name} (you)', game.weekKm), ...game.friends.entries]
       ..sort((a, b) => b.value.compareTo(a.value));
     return [
       for (final e in challengeInfo.entries) _challengeCard(e.key, e.value),
       const Padding(
         padding: EdgeInsets.all(8),
-        child: Text('A pé conta 1:1. 3 km de bicicleta ou 15 min de desporto contam como 1 km.'),
+        child: Text('On foot counts 1:1. 1 km also equals 3 km by bike, 15 min of sport, 50 push-ups or 60 squats.'),
       ),
       _card([
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
-          title: const Text('Ranking de amigos (opcional)'),
+          title: const Text('Friends ranking (optional)'),
           value: game.showRanking,
           onChanged: (v) => _act(() => game.showRanking = v),
         ),
@@ -312,20 +393,20 @@ class _HomeState extends State<Home> {
     final c = game.challenges[key]!;
     return _card([
       _title(info.name),
-      Text('${info.place}  ·  ${info.people} participantes  ·  faltam ${c.daysLeft} dias'),
+      Text('${info.place}  ·  ${info.people} players  ·  ${c.daysLeft} days left'),
       const SizedBox(height: 8),
       _bar(c.progress / info.target),
       Text('${min(c.progress, info.target).toStringAsFixed(0)} / ${info.target.toStringAsFixed(0)} km'
-          '${c.done ? '  ·  Completo!' : ''}'),
-      Text('O teu contributo: ${c.mine.toStringAsFixed(1)} km'),
-      Text('Prémio: ${info.xp} XP e ${info.coins} moedas'),
-      if (!c.joined) FilledButton(onPressed: () => _act(() => game.join(key)), child: const Text('Participar')),
+          '${c.done ? '  ·  Complete!' : ''}'),
+      Text('Your share: ${c.mine.toStringAsFixed(2)} km'),
+      Text('Reward: ${info.xp} XP and ${info.coins} coins'),
+      if (!c.joined) FilledButton(onPressed: () => _act(() => game.join(key)), child: const Text('Join')),
     ]);
   }
 
   List<Widget> _shopPage() => [
-        PetView(game: game, height: 220),
-        const Padding(padding: EdgeInsets.all(8), child: Text('Só cosméticos: nenhum item dá vantagem.')),
+        PetView(game: game, height: 240),
+        const Padding(padding: EdgeInsets.all(8), child: Text('Cosmetics only: no item gives an advantage.')),
         for (final e in shop.entries) _shopTile(e.key, e.value),
       ];
 
@@ -334,12 +415,12 @@ class _HomeState extends State<Home> {
     final used = game.isEquipped(key);
     final locked = !owned && item.price == null;
     final label = owned
-        ? (used ? (item.slot == 'background' ? 'Em uso' : 'Tirar') : 'Usar')
-        : (locked ? 'Bloqueado' : 'Comprar');
+        ? (used ? (item.slot == 'background' ? 'In use' : 'Remove') : 'Wear')
+        : (locked ? 'Locked' : 'Buy');
     return Card(
       child: ListTile(
         title: Text(item.name),
-        subtitle: Text(owned ? (used ? 'Equipado' : 'Teu') : (item.howTo ?? '${item.price} moedas')),
+        subtitle: Text(owned ? (used ? 'Equipped' : 'Owned') : (item.howTo ?? '${item.price} coins')),
         trailing: FilledButton.tonal(onPressed: () => _act(() => game.useItem(key)), child: Text(label)),
       ),
     );
@@ -347,7 +428,7 @@ class _HomeState extends State<Home> {
 
   List<Widget> _badgePage() => [
         _card([
-          _title('Medalhas ${game.badges.length} / ${badgeInfo.length}'),
+          _title('Badges ${game.badges.length} / ${badgeInfo.length}'),
           for (final e in badgeInfo.entries)
             ListTile(
               contentPadding: EdgeInsets.zero,
@@ -360,17 +441,17 @@ class _HomeState extends State<Home> {
             ),
         ]),
         _card([
-          _title('Totais'),
+          _title('Totals'),
           for (final e in activities.entries)
             Text('${e.value.name}: ${formatAmount(game.total(e.key))} ${e.value.unit}'),
           const SizedBox(height: 8),
-          const Text('Evolução no nível 5 e 10, conforme a atividade com mais XP.'),
+          const Text('Evolution at levels 5 and 10 depends on your top activity. Gym reps count as sport.'),
         ]),
         _card([
-          _title('Histórico'),
-          if (game.log.isEmpty) const Text('Ainda sem atividades.'),
+          _title('History'),
+          if (game.log.isEmpty) const Text('No activities yet.'),
           for (final a in game.log.reversed.take(20))
-            Text('Dia ${a.day}: ${activities[a.type]!.name} '
+            Text('Day ${a.day}: ${activities[a.type]!.name} '
                 '${formatAmount(a.amount)} ${activities[a.type]!.unit} (+${a.xp} XP)'),
         ]),
       ];

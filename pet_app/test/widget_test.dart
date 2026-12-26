@@ -4,12 +4,13 @@ import 'dart:math';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pet_app/database.dart';
 import 'package:pet_app/game.dart';
+import 'package:pet_app/tracker.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 Game newGame() => Game(random: Random(1))..name = 'Pipoca';
 
 void main() {
-  test('exemplo do documento: 137 + 10 = 147 km', () {
+  test('document example: 137 + 10 = 147 km', () {
     final g = newGame();
     for (final km in [3.0, 2.5, 4.5]) {
       g.register('walk', km);
@@ -17,13 +18,13 @@ void main() {
     expect(g.challenges['eindhoven']!.progress, closeTo(147, 1e-6));
   });
 
-  test('limite diário', () {
+  test('daily limit', () {
     final g = newGame()..register('walk', 500);
     expect(g.total('walk'), 30);
     expect(g.register('walk', 1), 0);
   });
 
-  test('não há castigo severo', () {
+  test('no harsh punishment', () {
     final g = newGame();
     for (var i = 0; i < 100; i++) {
       g.endDay();
@@ -32,7 +33,35 @@ void main() {
     expect(g.health, 80);
   });
 
-  test('o que se grava na base de dados volta igual', () async {
+  test('GPS counts walking and ignores vehicles', () {
+    final t0 = DateTime(2026, 1, 1);
+    final walk = GpsTracker();
+    for (var i = 0; i <= 20; i++) {
+      // about 11 m every 8 s = 5 km/h
+      walk.add(51.44 + i * 0.0001, 5.47, 8, t0.add(Duration(seconds: i * 8)));
+    }
+    expect(walk.km['walk'], closeTo(0.222, 0.01));
+    expect(walk.km['run'], 0);
+
+    final car = GpsTracker();
+    for (var i = 0; i <= 10; i++) {
+      car.add(51.44 + i * 0.002, 5.47, 8, t0.add(Duration(seconds: i * 8)));
+    }
+    expect(car.total, 0);
+  });
+
+  test('gym reps lead to the sport evolution', () {
+    final g = newGame();
+    for (var i = 0; i < 6; i++) {
+      g
+        ..register('pushup', 80)
+        ..register('squat', 80)
+        ..endDay();
+    }
+    expect(g.line, 'sport');
+  });
+
+  test('database round trip', () async {
     sqfliteFfiInit();
     final folder = await Directory.systemTemp.createTemp('pet');
     final path = '${folder.path}/pet.db';
