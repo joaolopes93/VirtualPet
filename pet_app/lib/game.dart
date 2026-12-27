@@ -20,11 +20,24 @@ const activities = <String, Activity>{
 };
 
 const lines = <String, List<String>>{
-  'walk': ['Sproutail', 'Elderbough'],
-  'run': ['Blazefox', 'Solarfox'],
-  'bike': ['Gustwing', 'Stormwing'],
-  'sport': ['Brawlhorn', 'Titanhorn'],
+  'walk': ['Trailpup', 'Summit Sage'],
+  'run': ['Dashling', 'Sprint Legend'],
+  'bike': ['Pedalite', 'Tour Titan'],
+  'sport': ['Buffling', 'Iron Colossus'],
+  'jack': ['Jackling', 'Ace of All'],
 };
+
+const lineHints = <String, String>{
+  'walk': 'Walk the most',
+  'run': 'Run the most',
+  'bike': 'Cycle the most',
+  'sport': 'Train the most (gym, sport)',
+  'jack': 'Mix it up: nothing above half',
+};
+
+const stepsPerKm = 1312;
+const stepGoal = 6000;
+const chestSteps = 500;
 
 class ShopItem {
   const ShopItem(this.name, this.slot, this.price, [this.howTo]);
@@ -55,6 +68,7 @@ const badgeInfo = <String, List<String>>{
   'week': ['Week on the Move', 'Reach a 7-day streak'],
   'evolution': ['New Form', 'Evolve your partner'],
   'reps': ['Iron Body', 'Do 100 push-ups or squats'],
+  'steps10k': ['10K Day', 'Take 10,000 steps in one day'],
 };
 
 class ChallengeInfo {
@@ -152,6 +166,21 @@ class Game {
 
   String get form => stage == 0 ? 'Byteling' : lines[line]![stage - 1];
 
+  /// Steps today, estimated from the distance on foot.
+  int get stepsToday => ((doneToday('walk') + doneToday('run')) * stepsPerKm).round();
+
+  /// The evolution line your activity is heading towards.
+  String get leaning {
+    var best = 'walk';
+    var total = 0;
+    for (final l in ['walk', 'run', 'bike', 'sport']) {
+      total += xpFrom(l);
+      if (xpFrom(l) > xpFrom(best)) best = l;
+    }
+    if (total == 0 || xpFrom(best) < total * 0.5) return 'jack';
+    return best;
+  }
+
   Mission get mission => missions[(day - 1) % missions.length];
 
   double get missionProgress =>
@@ -180,8 +209,8 @@ class Game {
   void _evolve() {
     final next = level >= 10 ? 2 : (level >= 5 ? 1 : 0);
     if (next <= stage) return;
-    // the form depends on the activity that gave the most XP
-    line ??= lines.keys.reduce((a, b) => xpFrom(b) > xpFrom(a) ? b : a);
+    // the form follows what you have been doing, and is checked again at each evolution
+    line = leaning;
     stage = next;
     notify('$name evolved into $form!');
     _giveBadge('evolution');
@@ -208,9 +237,17 @@ class Game {
     final full = min(raw, max(0, dailyFullXp - xpToday).toDouble());
     final gained = (full + (raw - full) * 0.25).round();
 
+    final stepsBefore = stepsToday;
     log.add(LogEntry(log.length + 1, day, type, amount, gained));
+    coins += (xpToday + gained) ~/ 5 - xpToday ~/ 5;
     xpToday += gained;
-    coins += gained ~/ 5;
+    // a treasure chest every few hundred steps
+    for (var i = stepsBefore ~/ chestSteps; i < stepsToday ~/ chestSteps; i++) {
+      final loot = 5 + _random.nextInt(16);
+      coins += loot;
+      notify('Treasure chest! +$loot coins');
+    }
+    if (stepsToday >= 10000) _giveBadge('steps10k');
     happiness = _limit(happiness + 4 + gained ~/ 12);
     health = _limit(health + 2 + gained ~/ 25);
     energy = _limit(energy - gained ~/ 8, 20);

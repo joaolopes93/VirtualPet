@@ -1,14 +1,45 @@
-import 'dart:math';
+import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 
 import 'game.dart';
+import 'sprites.dart';
 
-/// The partner monster inside its "digital world". Changing [cheer] makes it jump.
+String spriteKey(Game game) => game.stage == 0 ? 'baby' : '${game.line}_${game.stage}';
+
+Widget pixelImage(String name, {double? width, double? height}) => Image.asset(
+      'assets/pixel/$name.png',
+      width: width,
+      height: height,
+      fit: BoxFit.fill,
+      filterQuality: FilterQuality.none,
+      gaplessPlayback: true,
+    );
+
+/// One frame of a form's strip: 0-1 idle, 2-5 walk, 6-9 run.
+Widget spriteFrame(String key, int frame, double size) => SizedBox(
+      width: size,
+      height: size,
+      child: ClipRect(
+        child: OverflowBox(
+          alignment: Alignment.topLeft,
+          minWidth: size * 10,
+          maxWidth: size * 10,
+          minHeight: size,
+          maxHeight: size,
+          child: Transform.translate(
+            offset: Offset(-frame * size, 0),
+            child: pixelImage(key, width: size * 10, height: size),
+          ),
+        ),
+      ),
+    );
+
+/// The 8-bit partner. [mode] is 'idle', 'walk' or 'run'; changing [cheer] makes it jump.
 class PetView extends StatefulWidget {
-  const PetView({super.key, required this.game, this.cheer = 0, this.height = 270});
+  const PetView({super.key, required this.game, this.mode = 'idle', this.cheer = 0, this.height = 260});
   final Game game;
+  final String mode;
   final int cheer;
   final double height;
 
@@ -16,108 +47,82 @@ class PetView extends StatefulWidget {
   State<PetView> createState() => _PetViewState();
 }
 
-class _PetViewState extends State<PetView> with TickerProviderStateMixin {
-  late final AnimationController _idle =
-      AnimationController(vsync: this, duration: const Duration(seconds: 3))..repeat();
-  late final AnimationController _jump =
-      AnimationController(vsync: this, duration: const Duration(milliseconds: 1200));
+class _PetViewState extends State<PetView> {
+  late final Timer _timer;
+  int _tick = 0;
+  int _jump = 0; // ticks left of the happy jump
+  double _scroll = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(milliseconds: 90), (_) {
+      setState(() {
+        _tick++;
+        if (_jump > 0) _jump--;
+        _scroll += widget.mode == 'run' ? 2.5 : (widget.mode == 'walk' ? 1 : 0);
+      });
+    });
+  }
 
   @override
   void didUpdateWidget(PetView old) {
     super.didUpdateWidget(old);
-    if (old.cheer != widget.cheer) _jump.forward(from: 0);
+    if (old.cheer != widget.cheer) _jump = 12;
   }
 
   @override
   void dispose() {
-    _idle.dispose();
-    _jump.dispose();
+    _timer.cancel();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final game = widget.game;
-    final size = widget.height * 0.9;
-    final asset = game.stage == 0 ? 'baby' : '${game.line}_${game.stage}';
-    final monster = SizedBox(
-      width: size * 200 / 220,
-      height: size,
-      child: Stack(fit: StackFit.expand, children: [
-        SvgPicture.asset('assets/monsters/$asset.svg'),
-        for (final slot in const ['feet', 'neck', 'face', 'head'])
-          if (game.equipped[slot] != null) SvgPicture.asset('assets/items/${game.equipped[slot]}.svg'),
-      ]),
-    );
+    final key = spriteKey(game);
+    final index = widget.mode == 'run'
+        ? 6 + _tick % 4
+        : widget.mode == 'walk'
+            ? 2 + (_tick ~/ 2) % 4
+            : (_tick ~/ 6) % 2;
+    const frames = ['idle0', 'idle1', 'walk0', 'walk1', 'walk2', 'walk3', 'run0', 'run1', 'run2', 'run3'];
+    final name = '${key}_${frames[index]}';
+    final anchors = spriteAnchors[name]!;
 
-    // device-like frame
     return Container(
       height: widget.height,
-      padding: const EdgeInsets.all(6),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(28),
-        gradient: const LinearGradient(colors: [Color(0xFFFFA62B), Color(0xFFE8492A)]),
-        boxShadow: const [BoxShadow(color: Color(0x66FF7A1A), blurRadius: 18)],
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(22),
-        child: CustomPaint(
-          painter: _WorldPainter(game.equipped['background'] ?? 'park'),
-          child: Center(
-            child: AnimatedBuilder(
-              animation: Listenable.merge([_idle, _jump]),
-              child: monster,
-              builder: (_, child) {
-                final breathe = sin(_idle.value * 2 * pi) * 3;
-                final hop = sin(_jump.value * pi * 3).abs() * 26;
-                return Transform.translate(offset: Offset(0, breathe - hop), child: child);
-              },
-            ),
-          ),
-        ),
+      decoration: BoxDecoration(border: Border.all(color: const Color(0xFFFEAE34), width: 6)),
+      child: ClipRect(
+        child: LayoutBuilder(builder: (context, box) {
+          final s = box.maxHeight / 80; // one background pixel
+          final tile = 128 * s;
+          final left = (box.maxWidth - 48 * s) / 2;
+          final hop = _jump > 0 ? (6 - (_jump - 6).abs()) * 2.0 : 0.0;
+          final top = (26 - hop) * s;
+          final zone = game.equipped['background'] ?? 'park';
+
+          Widget item(String id, int anchor, {String? image}) {
+            final size = itemSizes[id]!;
+            return Positioned(
+              left: left + (anchors[anchor] - size[2]) * s,
+              top: top + (anchors[anchor + 1] - size[3]) * s,
+              child: pixelImage(image ?? 'item_$id', width: size[0] * s, height: size[1] * s),
+            );
+          }
+
+          final worn = game.equipped;
+          return Stack(children: [
+            for (var x = -(_scroll * s % tile); x < box.maxWidth; x += tile)
+              Positioned(left: x, top: 0, child: pixelImage('bg_$zone', width: tile + 1, height: box.maxHeight)),
+            Positioned(left: left, top: top, child: spriteFrame(key, index, 48 * s)),
+            if (worn['feet'] == 'shoes') ...[item('shoe', 6), item('shoe', 8)],
+            if (worn['neck'] != null) item(worn['neck']!, 4),
+            if (worn['face'] != null) item(worn['face']!, 2),
+            if (worn['head'] != null) item(worn['head']!, 0),
+          ]);
+        }),
       ),
     );
   }
-}
-
-class _WorldPainter extends CustomPainter {
-  _WorldPainter(this.zone);
-  final String zone;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final colors = zone == 'beach'
-        ? const [Color(0xFF0B6E99), Color(0xFF5FD0C5), Color(0xFFFFD98A)]
-        : zone == 'night'
-            ? const [Color(0xFF05071A), Color(0xFF241A5C), Color(0xFFFF4FD8)]
-            : const [Color(0xFF0E1E4A), Color(0xFF1C5C8C), Color(0xFF39F0B0)];
-    final horizon = size.height * 0.7;
-    canvas.drawRect(
-      Offset.zero & size,
-      Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [colors[0], colors[1]],
-        ).createShader(Offset.zero & size),
-    );
-    final line = Paint()
-      ..color = colors[2]
-      ..strokeWidth = 1.2;
-    canvas.drawLine(Offset(0, horizon), Offset(size.width, horizon), line);
-    // perspective grid
-    for (var i = -8; i <= 8; i++) {
-      canvas.drawLine(Offset(size.width / 2 + i * 22.0, horizon), Offset(size.width / 2 + i * 80.0, size.height), line);
-    }
-    for (var y = horizon + 8, gap = 10.0; y < size.height; y += gap, gap *= 1.45) {
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), line);
-    }
-    final dot = Paint()..color = const Color(0x99FFFFFF);
-    for (var i = 0; i < 24; i++) {
-      canvas.drawRect(Rect.fromLTWH((i * 97.0) % size.width, (i * 41.0) % (horizon - 10), 3, 3), dot);
-    }
-  }
-
-  @override
-  bool shouldRepaint(_WorldPainter old) => old.zone != zone;
 }

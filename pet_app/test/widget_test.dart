@@ -61,6 +61,25 @@ void main() {
     expect(g.line, 'sport');
   });
 
+  test('mixing activities gives the jack of all trades', () {
+    final g = newGame();
+    for (var i = 0; i < 6; i++) {
+      g
+        ..register('walk', 3)
+        ..register('run', 2)
+        ..register('bike', 7)
+        ..register('squat', 40)
+        ..endDay();
+    }
+    expect(g.line, 'jack');
+  });
+
+  test('steps and treasure chests', () {
+    final g = newGame()..register('walk', 1000 / stepsPerKm);
+    expect(g.stepsToday, 1000);
+    expect(g.messages.where((m) => m.startsWith('Treasure')).length, 2);
+  });
+
   test('database round trip', () async {
     sqfliteFfiInit();
     final folder = await Directory.systemTemp.createTemp('pet');

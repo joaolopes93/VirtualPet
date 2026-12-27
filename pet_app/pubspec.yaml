@@ -9,7 +9,6 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  flutter_svg: ">=2.0.0 <3.0.0"
   geolocator: ">=13.0.0 <15.0.0"
   path: ^1.9.0
   sqflite: ^2.3.0
@@ -24,5 +23,8 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
-    - assets/monsters/
-    - assets/items/
+    - assets/pixel/
+  fonts:
+    - family: VT323
+      fonts:
+        - asset: assets/fonts/VT323.ttf

@@ -1,11 +1,14 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
 
 import 'database.dart';
 import 'db_factory_io.dart' if (dart.library.js_interop) 'db_factory_web.dart';
 import 'game.dart';
 import 'pet_view.dart';
+import 'steps_stub.dart' if (dart.library.js_interop) 'steps_web.dart';
 import 'track_screen.dart';
 import 'trainer_stub.dart' if (dart.library.js_interop) 'trainer_web.dart';
 
@@ -18,11 +21,16 @@ class PetApp extends StatelessWidget {
   Widget build(BuildContext context) => MaterialApp(
         title: 'DigiPet',
         debugShowCheckedModeBanner: false,
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(textScaler: const TextScaler.linear(1.25)),
+          child: child!,
+        ),
         theme: ThemeData(
+          fontFamily: 'VT323',
           brightness: Brightness.dark,
           colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF2BD4FF), brightness: Brightness.dark)
               .copyWith(primary: const Color(0xFF2BD4FF), onPrimary: const Color(0xFF06122E)),
-          scaffoldBackgroundColor: const Color(0xFF0B1026),
+          scaffoldBackgroundColor: const Color(0xFF181425),
         ),
         home: const Home(),
       );
@@ -35,7 +43,13 @@ class Home extends StatefulWidget {
   State<Home> createState() => _HomeState();
 }
 
-class _HomeState extends State<Home> {
+class _HomeState extends State<Home> with WidgetsBindingObserver {
+  // live walking session
+  Timer? _walkTimer;
+  String _mode = 'idle';
+  int _seen = 0, _pendingWalk = 0, _pendingRun = 0;
+  bool _starting = false;
+  bool _reveal = false;
   PetDatabase? _db;
   Game? _game;
   String? _error;
@@ -48,13 +62,89 @@ class _HomeState extends State<Home> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _open();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _walkTimer?.cancel();
     _name.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // save the steps in case the app gets closed
+    if (state != AppLifecycleState.resumed && _game != null) _flushSteps();
+  }
+
+  Future<void> _startWalking() async {
+    if (_starting || _walkTimer != null) return;
+    _starting = true;
+    var ok = false;
+    try {
+      ok = await startSteps();
+    } catch (_) {
+      ok = false;
+    }
+    _starting = false;
+    if (!mounted) return;
+    if (!ok) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(stepsSupported
+              ? 'No motion sensor, or permission denied.'
+              : 'Step counting works in the web version for now.')));
+      return;
+    }
+    _seen = 0;
+    setState(() => _walkTimer = Timer.periodic(const Duration(milliseconds: 400), (_) => _pollSteps()));
+    try {
+      await WakelockPlus.enable();
+    } catch (_) {
+      // not every browser can keep the screen on
+    }
+  }
+
+  void _pollSteps() {
+    final total = sensorSteps();
+    final rhythm = cadence();
+    final fresh = total - _seen;
+    _seen = total;
+    setState(() {
+      _mode = rhythm == 0 ? 'idle' : (rhythm >= 135 ? 'run' : 'walk');
+      if (rhythm >= 135) {
+        _pendingRun += fresh;
+      } else {
+        _pendingWalk += fresh;
+      }
+    });
+    if (_pendingWalk + _pendingRun >= 250) _flushSteps();
+  }
+
+  Future<void> _flushSteps() async {
+    final walk = _pendingWalk, run = _pendingRun;
+    if (walk + run == 0) return;
+    _pendingWalk = 0;
+    _pendingRun = 0;
+    await _act(() {
+      if (walk > 0) game.register('walk', walk / stepsPerKm);
+      if (run > 0) game.register('run', run / stepsPerKm);
+    }, quiet: true);
+  }
+
+  Future<void> _stopWalking() async {
+    if (_walkTimer == null) return;
+    _walkTimer!.cancel();
+    _pollSteps();
+    stopSteps();
+    setState(() {
+      _walkTimer = null;
+      _mode = 'idle';
+    });
+    WakelockPlus.disable().catchError((_) {});
+    await _flushSteps();
   }
 
   Future<void> _open() async {
@@ -72,11 +162,11 @@ class _HomeState extends State<Home> {
   }
 
   /// Runs an action, updates the screen and saves to the database.
-  Future<void> _act(void Function() action) async {
+  Future<void> _act(void Function() action, {bool quiet = false}) async {
     final before = game.messages.isEmpty ? null : game.messages.first;
     setState(action);
     final messenger = ScaffoldMessenger.of(context);
-    if (game.messages.isNotEmpty && game.messages.first != before) {
+    if (!quiet && game.messages.isNotEmpty && game.messages.first != before) {
       messenger
         ..hideCurrentSnackBar()
         ..showSnackBar(SnackBar(content: Text(game.messages.first), duration: const Duration(seconds: 2)));
@@ -89,6 +179,8 @@ class _HomeState extends State<Home> {
   }
 
   Future<void> _gps() async {
+    await _stopWalking();
+    if (!mounted) return;
     final km = await Navigator.push<Map<String, double>>(
         context, MaterialPageRoute(builder: (_) => const TrackScreen()));
     if (km == null || !mounted) return;
@@ -111,6 +203,7 @@ class _HomeState extends State<Home> {
           .showSnackBar(const SnackBar(content: Text('Camera training works in the web version for now.')));
       return;
     }
+    await _stopWalking();
     try {
       final reps = await countReps(exercise);
       if (reps <= 0 || !mounted) return;
@@ -261,6 +354,7 @@ class _HomeState extends State<Home> {
       ),
     );
     if (yes != true) return;
+    await _stopWalking();
     await _db!.reset();
     final fresh = await _db!.load();
     if (!mounted) return;
@@ -275,9 +369,8 @@ class _HomeState extends State<Home> {
         margin: const EdgeInsets.symmetric(vertical: 6),
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-          color: const Color(0xFF141C40),
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: const Color(0xFF2A4A8A), width: 1.5),
+          color: const Color(0xFF262B44),
+          border: Border.all(color: const Color(0xFF8B9BB4), width: 4),
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
       );
@@ -291,7 +384,7 @@ class _HomeState extends State<Home> {
         value: fraction.clamp(0.0, 1.0),
         minHeight: 10,
         color: color,
-        borderRadius: BorderRadius.circular(5),
+        borderRadius: BorderRadius.zero,
       );
 
   Widget _stat(String label, int value, Color color) => Padding(
@@ -311,7 +404,7 @@ class _HomeState extends State<Home> {
               backgroundColor: color,
               foregroundColor: const Color(0xFF06122E),
               padding: const EdgeInsets.symmetric(vertical: 14),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              shape: const RoundedRectangleBorder(),
             ),
             onPressed: onTap,
             child: Column(children: [
@@ -323,31 +416,57 @@ class _HomeState extends State<Home> {
         ),
       );
 
+  String get _speech {
+    const idle = ['My legs are asleep. Wake them up!', 'The fridge is far. Walk there twice.', 'I counted all my pixels. Twice.'];
+    const walking = ['Left, right, left... I am a genius.', 'Are we there yet? Where is there?', 'Look at us, being healthy!'];
+    const running = ['WHY ARE WE RUNNING?!', 'My pixels are sweating!', 'Faster! The bugs are behind us!'];
+    final lines = _mode == 'run' ? running : (_mode == 'walk' ? walking : idle);
+    if (_mode == 'idle' && game.stepsToday >= stepGoal) return 'Goal smashed! I am so proud of us.';
+    return lines[(DateTime.now().second ~/ 8) % lines.length];
+  }
+
   List<Widget> _petPage() {
     final need = xpToLevelUp(game.level);
+    final steps = game.stepsToday + _pendingWalk + _pendingRun;
+    final walking = _walkTimer != null;
     return [
-      PetView(game: game, cheer: _cheer),
-      const SizedBox(height: 8),
+      PetView(game: game, mode: _mode, cheer: _cheer),
+      _card([Text('"$_speech"', textAlign: TextAlign.center)]),
       _card([
-        Text('${game.form}  ·  Day ${game.day}  ·  Streak ${game.streak}',
-            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+        Text('$steps', textAlign: TextAlign.center, style: const TextStyle(fontSize: 64, color: Color(0xFFFEAE34))),
+        Text('STEPS TODAY  /  $stepGoal', textAlign: TextAlign.center),
         const SizedBox(height: 8),
+        _bar(steps / stepGoal, const Color(0xFF63C74D)),
+        const SizedBox(height: 8),
+        Text('Next chest in ${chestSteps - steps % chestSteps} steps', textAlign: TextAlign.center),
+        Text('That is ${(steps * 1000 / stepsPerKm / 105).toStringAsFixed(1)} football pitches',
+            textAlign: TextAlign.center),
+        const SizedBox(height: 8),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: walking ? const Color(0xFFE43B44) : const Color(0xFF63C74D),
+            foregroundColor: const Color(0xFF181425),
+            shape: const RoundedRectangleBorder(),
+            padding: const EdgeInsets.symmetric(vertical: 16),
+          ),
+          onPressed: walking ? _stopWalking : _startWalking,
+          child: Text(walking ? 'STOP (${_mode.toUpperCase()})' : 'START WALKING', style: const TextStyle(fontSize: 26)),
+        ),
+        if (walking)
+          const Text('Keep the app open. Phone in your hand or pocket, screen on.', textAlign: TextAlign.center),
+      ]),
+      Row(children: [
+        _action(Icons.explore, 'GPS', const Color(0xFF63C74D), _gps),
+        _action(Icons.fitness_center, 'Push-ups', const Color(0xFF2CE8F5), () => _train('pushup')),
+        _action(Icons.accessibility_new, 'Squats', const Color(0xFFFEAE34), () => _train('squat')),
+      ]),
+      _card([
+        Text('${game.form}  ·  Day ${game.day}  ·  Streak ${game.streak}'),
         _bar(game.xp / need),
         Text('${game.xp} / $need XP'),
-        const SizedBox(height: 8),
-        _stat('Energy', game.energy, const Color(0xFFFFC93C)),
-        _stat('Mood', game.happiness, const Color(0xFFFF5D8F)),
-        _stat('Health', game.health, const Color(0xFF39F0B0)),
-      ]),
-      Row(children: [
-        _action(Icons.explore, 'GPS move', const Color(0xFF39F0B0), _gps),
-        _action(Icons.fitness_center, 'Push-ups', const Color(0xFF2BD4FF), () => _train('pushup')),
-        _action(Icons.accessibility_new, 'Squats', const Color(0xFFFFA62B), () => _train('squat')),
-      ]),
-      Row(children: [
-        Expanded(child: TextButton(onPressed: _manual, child: const Text('Log manually'))),
-        Expanded(child: TextButton(onPressed: () => _act(game.rest), child: const Text('Rest'))),
-        Expanded(child: TextButton(onPressed: () => _act(game.endDay), child: const Text('Next day'))),
+        _stat('Energy', game.energy, const Color(0xFFFEE761)),
+        _stat('Mood', game.happiness, const Color(0xFFF6757A)),
+        _stat('Health', game.health, const Color(0xFF63C74D)),
       ]),
       _card([
         _title('Daily mission${game.missionDone ? ' (done!)' : ''}'),
@@ -355,9 +474,54 @@ class _HomeState extends State<Home> {
         const SizedBox(height: 8),
         _bar(game.missionProgress / game.mission.goal),
       ]),
+      Row(children: [
+        Expanded(child: TextButton(onPressed: _manual, child: const Text('Log manually'))),
+        Expanded(child: TextButton(onPressed: () => _act(game.rest), child: const Text('Rest'))),
+        Expanded(
+          child: TextButton(
+            onPressed: () async {
+              await _flushSteps();
+              await _act(game.endDay);
+            },
+            child: const Text('Next day'),
+          ),
+        ),
+      ]),
       if (game.messages.isNotEmpty)
         _card([_title('Log'), for (final m in game.messages.take(6)) Text(m)]),
     ];
+  }
+
+  Widget _dex() {
+    Widget entry(String key, String name, String hint) {
+      final current = key == spriteKey(game);
+      Widget image = spriteFrame(key, 0, 72);
+      if (!current && !_reveal) {
+        image = ColorFiltered(colorFilter: const ColorFilter.mode(Color(0xFF000000), BlendMode.srcIn), child: image);
+      }
+      return ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: Container(color: const Color(0xFF8B9BB4), child: image),
+        title: Text(current || _reveal ? name : '???'),
+        subtitle: Text(hint),
+      );
+    }
+
+    return _card([
+      _title('Evolution dex'),
+      Text('Right now you are heading towards: ${lines[game.leaning]![0]}'),
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: const Text('Reveal all (demo)'),
+        value: _reveal,
+        onChanged: (v) => setState(() => _reveal = v),
+      ),
+      entry('baby', 'Byteling', 'Everyone starts here'),
+      for (final e in lines.entries) ...[
+        entry('${e.key}_1', e.value[0], 'Level 5 · ${lineHints[e.key]}'),
+        entry('${e.key}_2', e.value[1], 'Level 10 · ${lineHints[e.key]}'),
+      ],
+    ]);
   }
 
   List<Widget> _challengePage() {
@@ -427,6 +591,7 @@ class _HomeState extends State<Home> {
   }
 
   List<Widget> _badgePage() => [
+        _dex(),
         _card([
           _title('Badges ${game.badges.length} / ${badgeInfo.length}'),
           for (final e in badgeInfo.entries)
@@ -445,14 +610,14 @@ class _HomeState extends State<Home> {
           for (final e in activities.entries)
             Text('${e.value.name}: ${formatAmount(game.total(e.key))} ${e.value.unit}'),
           const SizedBox(height: 8),
-          const Text('Evolution at levels 5 and 10 depends on your top activity. Gym reps count as sport.'),
+          const Text('Gym reps count as sport.'),
         ]),
         _card([
           _title('History'),
           if (game.log.isEmpty) const Text('No activities yet.'),
-          for (final a in game.log.reversed.take(20))
-            Text('Day ${a.day}: ${activities[a.type]!.name} '
-                '${formatAmount(a.amount)} ${activities[a.type]!.unit} (+${a.xp} XP)'),
+          for (var d = game.day; d > 0 && d > game.day - 7; d--)
+            if (game.log.any((a) => a.day == d))
+              Text('Day $d: +${game.log.where((a) => a.day == d).fold<int>(0, (s, a) => s + a.xp)} XP'),
         ]),
       ];
 }
